@@ -578,6 +578,7 @@ export default class DetailView extends BaseView {
   }
 
   protected _getCardContextMenuOptions(row: DataRowModel) {
+    const rowId = row.getRowId();
     return {
       disableInsert: Boolean(
         this.gristDoc.isReadonly.get() ||
@@ -591,6 +592,9 @@ export default class DetailView extends BaseView {
       ),
       isViewSorted: this.viewSection.activeSortSpec.peek().length > 0,
       numRows: this.getSelection().rowIds.length,
+      gristDoc: this.gristDoc,
+      viewSection: this.viewSection,
+      rowId: typeof rowId === "number" ? rowId : null,
     };
   }
 
