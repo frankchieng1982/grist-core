@@ -269,7 +269,7 @@ abstract class BaseFieldRenderer extends Disposable {
 
   public render() {
     return css.field(
-      dom.hide(this.field.options.formIsHidden || false),
+      dom.hide(this.field.options.formIsHidden || this._getUrlHideFlag()),
       this.label(),
       dom("div", this.input()),
       this.fieldDomAttributes(),
@@ -298,9 +298,6 @@ abstract class BaseFieldRenderer extends Disposable {
 
   public abstract resetInput(): void;
 
-  /**
-   * A Field renderer can override this to add additional attributes to the field's DOM element.
-   */
   public fieldDomAttributes(): IAttrObj {
     return {};
   }
@@ -321,6 +318,24 @@ abstract class BaseFieldRenderer extends Disposable {
       }
     }
     return [];
+  }
+
+  protected _getUrlHideFlag(): boolean {
+    if (this.field.options.formAcceptFromUrl && G.window.location.search) {
+      const params = new URLSearchParams(window.location.search);
+      const hideValue = params.get(`${this.field.colId}__hide`);
+      return hideValue === "1" || hideValue === "true";
+    }
+    return false;
+  }
+
+  protected _getUrlLockFlag(): boolean {
+    if (this.field.options.formAcceptFromUrl && G.window.location.search) {
+      const params = new URLSearchParams(window.location.search);
+      const lockValue = params.get(`${this.field.colId}__lock`);
+      return lockValue === "1" || lockValue === "true";
+    }
+    return false;
   }
 }
 
@@ -353,6 +368,7 @@ class BaseTextRenderer extends BaseFieldRenderer {
         name: this.name(),
         id: this.id(),
         required: this.field.options.formRequired,
+        readonly: this._getUrlLockFlag(),
       },
       dom.prop("value", this._value),
       preventSubmitOnEnter(),
@@ -366,6 +382,7 @@ class BaseTextRenderer extends BaseFieldRenderer {
         id: this.id(),
         required: this.field.options.formRequired,
         rows: this._lineCount,
+        readonly: this._getUrlLockFlag(),
       },
       dom.prop("value", this._value),
     );
@@ -434,12 +451,14 @@ class NumericRenderer extends BaseFieldRenderer {
   }
 
   private _renderTextInput() {
+    const isLocked = this._getUrlLockFlag();
     return css.textInput(
       {
         type: this.inputType,
         name: this.name(),
         id: this.id(),
         required: this.field.options.formRequired,
+        readonly: isLocked,
       },
       dom.prop("value", this._value),
       preventSubmitOnEnter(),
@@ -447,20 +466,29 @@ class NumericRenderer extends BaseFieldRenderer {
   }
 
   private _renderSpinnerInput() {
-    return css.spinner(
-      this._spinnerValue,
-      {
-        setValueOnInput: true,
-        inputArgs: [
-          {
-            name: this.name(),
-            id: this.id(),
-            required: this.field.options.formRequired,
-          },
-          preventSubmitOnEnter(),
-        ],
-      },
-    );
+    const isLocked = this._getUrlLockFlag();
+    const spinnerValue = this._spinnerValue.get();
+    return [
+      css.spinner(
+        this._spinnerValue,
+        {
+          setValueOnInput: true,
+          disabled: isLocked,
+          inputArgs: [
+            {
+              name: isLocked ? "" : this.name(),
+              id: this.id(),
+              required: this.field.options.formRequired,
+              disabled: isLocked,
+            },
+            preventSubmitOnEnter(),
+          ],
+        },
+      ),
+      isLocked && spinnerValue !== ""
+        ? dom("input", { type: "hidden", name: this.name(), value: String(spinnerValue) })
+        : null,
+    ];
   }
 }
 
@@ -539,89 +567,109 @@ class ChoiceRenderer extends BaseFieldRenderer  {
   }
 
   private _renderSelectInput() {
-    return css.hybridSelect(
-      this._selectElement = css.select(
-        { name: this.name(), id: this.id(), required: this.field.options.formRequired },
-        dom.on("input", (_e, elem) => this.value.set(elem.value)),
-        dom("option", { value: "" }, selectPlaceholder()),
-        this._choices.map(choice => dom("option",
-          { value: choice },
-          dom.prop("selected", use => use(this.value) === choice),
-          choice,
-        )),
-        dom.onKeyDown({
-          "Enter$": ev => this._maybeOpenSearchSelect(ev),
-          " $": ev => this._maybeOpenSearchSelect(ev),
-          "ArrowUp$": ev => this._maybeOpenSearchSelect(ev),
-          "ArrowDown$": ev => this._maybeOpenSearchSelect(ev),
-          "Backspace$": () => this.value.set(""),
-        }),
-        preventSubmitOnEnter(),
-      ),
-      dom.maybe(use => !use(isXSmallScreenObs()), () =>
-        css.searchSelect(
-          css.currentSelectValue(dom.text(use => use(this.value) || selectPlaceholder())),
-          dropdownWithSearch<string>({
-            action: value => this.value.set(value),
-            options: () => this._choices.map(choice => ({
-              label: choice,
-              value: choice,
-            })),
-            onClose: () => { setTimeout(() => this._selectElement.focus()); },
-            placeholder: t("Search"),
-            ariaLabelInput: t("Search options for {{-inputLabel}}", { inputLabel: this.field.question }),
-            ariaLabelList: t("Options for {{-inputLabel}}", { inputLabel: this.field.question }),
-            acOptions: { maxResults: 100, keepOrder: false, showEmptyItems: true },
-            popupOptions: {
-              trigger: [
-                "click",
-                (_el, ctl) => { this._ctl = ctl; },
-              ],
-            },
-            matchTriggerElemWidth: true,
+    const isLocked = this._getUrlLockFlag();
+    const currentValue = this.value.get();
+    return [
+      css.hybridSelect(
+        this._selectElement = css.select(
+          {
+            name: isLocked ? "" : this.name(),
+            id: this.id(),
+            required: this.field.options.formRequired,
+            disabled: isLocked,
+          },
+          dom.on("input", (_e, elem) => this.value.set(elem.value)),
+          dom("option", { value: "" }, selectPlaceholder()),
+          this._choices.map(choice => dom("option",
+            { value: choice },
+            dom.prop("selected", use => use(this.value) === choice),
+            choice,
+          )),
+          dom.onKeyDown({
+            "Enter$": ev => this._maybeOpenSearchSelect(ev),
+            " $": ev => this._maybeOpenSearchSelect(ev),
+            "ArrowUp$": ev => this._maybeOpenSearchSelect(ev),
+            "ArrowDown$": ev => this._maybeOpenSearchSelect(ev),
+            "Backspace$": () => this.value.set(""),
           }),
-          css.resetSelectButton(
-            icon("CrossSmall"),
-            dom.attr("aria-label", t("Clear selection for: {{-inputLabel}}", { inputLabel: this.field.question })),
-            dom.hide(use => !use(this.value)),
-            dom.on("click", (ev) => {
-              this.value.set("");
-              this._selectElement.focus();
-              ev.stopPropagation();
-              ev.preventDefault();
+          preventSubmitOnEnter(),
+        ),
+        dom.maybe(use => !use(isXSmallScreenObs()) && !isLocked, () =>
+          css.searchSelect(
+            css.currentSelectValue(dom.text(use => use(this.value) || selectPlaceholder())),
+            dropdownWithSearch<string>({
+              action: value => this.value.set(value),
+              options: () => this._choices.map(choice => ({
+                label: choice,
+                value: choice,
+              })),
+              onClose: () => { setTimeout(() => this._selectElement.focus()); },
+              placeholder: t("Search"),
+              ariaLabelInput: t("Search options for {{-inputLabel}}", { inputLabel: this.field.question }),
+              ariaLabelList: t("Options for {{-inputLabel}}", { inputLabel: this.field.question }),
+              acOptions: { maxResults: 100, keepOrder: false, showEmptyItems: true },
+              popupOptions: {
+                trigger: [
+                  "click",
+                  (_el, ctl) => { this._ctl = ctl; },
+                ],
+              },
+              matchTriggerElemWidth: true,
             }),
-            testId("search-select-clear-btn"),
+            css.resetSelectButton(
+              icon("CrossSmall"),
+              dom.attr("aria-label", t("Clear selection for: {{-inputLabel}}", { inputLabel: this.field.question })),
+              dom.hide(use => !use(this.value)),
+              dom.on("click", (ev) => {
+                this.value.set("");
+                this._selectElement.focus();
+                ev.stopPropagation();
+                ev.preventDefault();
+              }),
+              testId("search-select-clear-btn"),
+            ),
+            css.searchSelectIcon("Collapse"),
+            testId("search-select"),
           ),
-          css.searchSelectIcon("Collapse"),
-          testId("search-select"),
         ),
       ),
-    );
+      isLocked && currentValue
+        ? dom("input", { type: "hidden", name: this.name(), value: currentValue })
+        : null,
+    ];
   }
 
   private _renderRadioInput() {
     const required = this.field.options.formRequired;
-    return css.radioList(
-      css.radioList.cls("-horizontal", this._alignment === "horizontal"),
-      dom.cls("grist-radio-list"),
-      dom.cls("required", Boolean(required)),
-      { name: this.name(), required },
-      dom.forEach(this._radioButtons, radioButton =>
-        css.radio(
-          dom("input",
-            dom.prop("checked", radioButton.checked),
-            dom.on("change", (_e, elem) => radioButton.checked.set(elem.checked)),
-            {
-              type: "radio",
-              name: `${this.name()}`,
-              value: radioButton.label,
-            },
-            preventSubmitOnEnter(),
+    const isLocked = this._getUrlLockFlag();
+    const currentValue = this._radioButtons.get().find(rb => rb.checked.get())?.value;
+    return [
+      css.radioList(
+        css.radioList.cls("-horizontal", this._alignment === "horizontal"),
+        dom.cls("grist-radio-list"),
+        dom.cls("required", Boolean(required)),
+        { name: isLocked ? "" : this.name(), required },
+        dom.forEach(this._radioButtons, radioButton =>
+          css.radio(
+            dom("input",
+              dom.prop("checked", radioButton.checked),
+              dom.on("change", (_e, elem) => radioButton.checked.set(elem.checked)),
+              {
+                type: "radio",
+                name: isLocked ? "" : `${this.name()}`,
+                value: radioButton.value,
+                disabled: isLocked,
+              },
+              preventSubmitOnEnter(),
+            ),
+            dom("span", radioButton.label),
           ),
-          dom("span", radioButton.label),
         ),
       ),
-    );
+      isLocked && currentValue
+        ? dom("input", { type: "hidden", name: this.name(), value: currentValue })
+        : null,
+    ];
   }
 
   private _maybeOpenSearchSelect(ev: KeyboardEvent) {
@@ -643,6 +691,7 @@ class BoolRenderer extends BaseFieldRenderer {
 
   public render() {
     return css.field(
+      dom.hide(this.field.options.formIsHidden || this._getUrlHideFlag()),
       dom("div", this.input()),
       testId("field"),
     );
@@ -661,10 +710,12 @@ class BoolRenderer extends BaseFieldRenderer {
   }
 
   private _renderSwitchInput() {
+    const isLocked = this._getUrlLockFlag();
     return toggleSwitch(this.checked, {
       label: this.field.question,
+      disabled: isLocked,
       inputArgs: [
-        { name: this.name(), required: this.field.options.formRequired },
+        { name: this.name(), required: this.field.options.formRequired, disabled: isLocked },
         preventSubmitOnEnter(),
       ],
       labelArgs: [
@@ -674,6 +725,7 @@ class BoolRenderer extends BaseFieldRenderer {
   }
 
   private _renderCheckboxInput() {
+    const isLocked = this._getUrlLockFlag();
     return css.toggle(
       css.checkboxInput(
         dom.prop("checked", this.checked),
@@ -683,6 +735,7 @@ class BoolRenderer extends BaseFieldRenderer {
           type: this.inputType,
           name: this.name(),
           required: this.field.options.formRequired,
+          disabled: isLocked,
         },
         preventSubmitOnEnter(),
       ),
@@ -729,6 +782,7 @@ class ChoiceListRenderer extends BaseFieldRenderer  {
 
   public input() {
     const required = this.field.options.formRequired;
+    const isLocked = this._getUrlLockFlag();
     return css.checkboxList(
       css.checkboxList.cls("-horizontal", this._alignment === "horizontal"),
       dom.cls("grist-checkbox-list"),
@@ -743,6 +797,7 @@ class ChoiceListRenderer extends BaseFieldRenderer  {
               type: "checkbox",
               name: `${this.name()}[]`,
               value: checkbox.label,
+              disabled: isLocked,
             },
             preventSubmitOnEnter(),
           ),
@@ -793,6 +848,7 @@ class RefListRenderer extends BaseFieldRenderer {
 
   public input() {
     const required = this.field.options.formRequired;
+    const isLocked = this._getUrlLockFlag();
     return css.checkboxList(
       css.checkboxList.cls("-horizontal", this._alignment === "horizontal"),
       dom.cls("grist-checkbox-list"),
@@ -808,6 +864,7 @@ class RefListRenderer extends BaseFieldRenderer {
               "data-grist-type": this.field.type,
               "name": `${this.name()}[]`,
               "value": checkbox.value,
+              "disabled": isLocked,
             },
             preventSubmitOnEnter(),
           ),
@@ -891,6 +948,7 @@ class RefRenderer extends BaseFieldRenderer {
   }
 
   private _renderSelectInput() {
+    const isLocked = this._getUrlLockFlag();
     return css.hybridSelect(
       this._selectElement = css.select(
         {
@@ -898,6 +956,7 @@ class RefRenderer extends BaseFieldRenderer {
           "id": this.id(),
           "data-grist-type": this.field.type,
           "required": this.field.options.formRequired,
+          "disabled": isLocked,
         },
         dom.on("input", (_e, elem) => this.value.set(elem.value)),
         dom("option",
@@ -919,7 +978,7 @@ class RefRenderer extends BaseFieldRenderer {
         }),
         preventSubmitOnEnter(),
       ),
-      dom.maybe(use => !use(isXSmallScreenObs()), () =>
+      dom.maybe(use => !use(isXSmallScreenObs()) && !isLocked, () =>
         css.searchSelect(
           css.currentSelectValue(dom.text((use) => {
             const choice = this._choices.find(c => String(c[0]) === use(this.value));
@@ -965,6 +1024,7 @@ class RefRenderer extends BaseFieldRenderer {
 
   private _renderRadioInput() {
     const required = this.field.options.formRequired;
+    const isLocked = this._getUrlLockFlag();
     return css.radioList(
       css.radioList.cls("-horizontal", this._alignment === "horizontal"),
       dom.cls("grist-radio-list"),
@@ -979,6 +1039,7 @@ class RefRenderer extends BaseFieldRenderer {
               type: "radio",
               name: `${this.name()}`,
               value: radioButton.value,
+              disabled: isLocked,
             },
             preventSubmitOnEnter(),
           ),
@@ -1001,11 +1062,10 @@ class RefRenderer extends BaseFieldRenderer {
 
 class AttachmentsRenderer extends BaseFieldRenderer {
   protected inputType = "file";
-  // Note that we aren't attempting to support initial values (taken from URL) for attachments.
-  // That wouldn't be expected by anyone anyway.
   private _value = Observable.create<File[]>(this, []);
 
   public input() {
+    const isLocked = this._getUrlLockFlag();
     return css.attachmentInput(
       dom.cls("field_clip"),
       {
@@ -1013,6 +1073,7 @@ class AttachmentsRenderer extends BaseFieldRenderer {
         name: this.name(),
         id: this.id(),
         required: this.field.options.formRequired,
+        disabled: isLocked,
       },
       dom.prop("value", this._value),
       dom.prop("multiple", true),
