@@ -1,6 +1,6 @@
 import { GristDoc } from "app/client/components/GristDoc";
 import { allCommands } from "app/client/components/commands";
-import { FormLinkGenerator, GeneratedFormLink, FormWithPrefill, PrefillFieldInfo } from "app/client/components/FormLinkGenerator";
+import { FormLinkGenerator, GeneratedFormLink, FormWithPrefill, PrefillFieldInfo, FieldPrefillMode } from "app/client/components/FormLinkGenerator";
 import { makeT } from "app/client/lib/localization";
 import { reportError } from "app/client/models/errors";
 import { icon } from "app/client/ui2018/icons";
@@ -121,7 +121,7 @@ function _showFormSelectModal(
 ) {
   saveModal((ctl, owner) => {
     const selectedForm = Observable.create<FormWithPrefill | null>(owner, null);
-    const selectedFields = Observable.create<Map<string, boolean>>(owner, new Map());
+    const selectedFields = Observable.create<Map<string, FieldPrefillMode>>(owner, new Map());
     const generatedLink = Observable.create<GeneratedFormLink | null>(owner, null);
     const isGenerating = Observable.create<boolean>(owner, false);
 
@@ -150,8 +150,8 @@ function _showFormSelectModal(
       const fields = use(selectedFields);
       if (!form) return false;
       let hasSelected = false;
-      fields.forEach((selected, colId) => {
-        if (selected) hasSelected = true;
+      fields.forEach((mode, colId) => {
+        if (mode !== null && mode !== undefined) hasSelected = true;
       });
       return hasSelected;
     });
@@ -162,11 +162,11 @@ function _showFormSelectModal(
 
       isGenerating.set(true);
       try {
-        const fieldsToPrefill: { colId: string; hideField: boolean }[] = [];
+        const fieldsToPrefill: { colId: string; mode: FieldPrefillMode }[] = [];
         const fields = selectedFields.get();
-        fields.forEach((selected, colId) => {
-          if (selected) {
-            fieldsToPrefill.push({ colId, hideField: false });
+        fields.forEach((mode, colId) => {
+          if (mode !== null && mode !== undefined) {
+            fieldsToPrefill.push({ colId, mode });
           }
         });
 
@@ -273,7 +273,7 @@ function _showFormSelectModal(
             ),
           ),
           cssFieldSelectSection(
-            cssFormLabel(t("Select fields to prefill:")),
+            cssFormLabel(t("Select fields and mode:")),
             cssFieldList(
               dom.domComputed(selectedForm, form => {
                 if (!form) return null;
@@ -289,21 +289,30 @@ function _showFormSelectModal(
 
                 return dom.forEach(eligibleFields, field =>
                   cssFieldItem(
-                    cssCheckboxInput(
-                      dom.prop("checked", use => use(selectedFields).get(field.colId) ?? false),
+                    cssFieldLabel(field.label),
+                    cssModeSelect(
                       dom.on("change", (ev, elem) => {
                         const newFields = new Map(selectedFields.get());
-                        newFields.set(field.colId, elem.checked);
+                        const mode = elem.value as FieldPrefillMode;
+                        newFields.set(field.colId, mode);
                         selectedFields.set(newFields);
                         generatedLink.set(null);
                       }),
-                      { type: "checkbox" }
-                    ),
-                    cssFieldLabel(field.label),
-                    cssFieldHint(
-                      field.isHidden
-                        ? t("(Hidden in form)")
-                        : t("(Reference field)")
+                      dom("option",
+                        { value: FieldPrefillMode.EDITABLE },
+                        dom.prop("selected", use => use(selectedFields).get(field.colId) === FieldPrefillMode.EDITABLE),
+                        t("Display & Editable")
+                      ),
+                      dom("option",
+                        { value: FieldPrefillMode.LOCKED },
+                        dom.prop("selected", use => use(selectedFields).get(field.colId) === FieldPrefillMode.LOCKED),
+                        t("Display & Locked")
+                      ),
+                      dom("option",
+                        { value: FieldPrefillMode.HIDDEN },
+                        dom.prop("selected", use => use(selectedFields).get(field.colId) === FieldPrefillMode.HIDDEN),
+                        t("Hidden")
+                      ),
                     ),
                   )
                 );
@@ -349,13 +358,13 @@ function _showFormSelectModal(
 }
 
 function _updateSelectedFields(
-  selectedFields: Observable<Map<string, boolean>>,
+  selectedFields: Observable<Map<string, FieldPrefillMode>>,
   form: FormWithPrefill,
 ) {
-  const newFields = new Map<string, boolean>();
+  const newFields = new Map<string, FieldPrefillMode>();
   form.prefillFields.forEach(field => {
     if (field.canAcceptFromUrl && field.isReference) {
-      newFields.set(field.colId, true);
+      newFields.set(field.colId, FieldPrefillMode.EDITABLE);
     }
   });
   selectedFields.set(newFields);
@@ -426,6 +435,7 @@ const cssFieldList = styled("div", `
 const cssFieldItem = styled("div", `
   display: flex;
   align-items: center;
+  justify-content: space-between;
   padding: 8px 12px;
   border-bottom: 1px solid ${theme.controlBorder};
   &:last-child {
@@ -433,6 +443,22 @@ const cssFieldItem = styled("div", `
   }
   &:hover {
     background-color: ${theme.hover};
+  }
+`);
+
+const cssModeSelect = styled("select", `
+  padding: 4px 8px;
+  border: 1px solid ${theme.controlBorder};
+  border-radius: 4px;
+  background-color: ${theme.controlBg};
+  color: ${theme.text};
+  font-size: ${vars.smallFontSize};
+  cursor: pointer;
+  min-width: 140px;
+  &:focus {
+    outline: none;
+    border-color: ${theme.controlPrimaryBorder};
+    box-shadow: 0 0 0 2px ${theme.controlPrimaryShadow};
   }
 `);
 
@@ -444,6 +470,8 @@ const cssCheckboxInput = styled("input", `
 const cssFieldLabel = styled("span", `
   color: ${theme.text};
   font-size: ${vars.mediumFontSize};
+  flex: 1;
+  margin-right: 12px;
 `);
 
 const cssFieldHint = styled("span", `

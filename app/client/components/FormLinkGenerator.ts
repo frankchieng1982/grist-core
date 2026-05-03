@@ -6,6 +6,15 @@ import { makeT } from "app/client/lib/localization";
 
 const t = makeT("FormLinkGenerator");
 
+export const URL_PARAM_HIDE_SUFFIX = "__hide";
+export const URL_PARAM_LOCK_SUFFIX = "__lock";
+
+export enum FieldPrefillMode {
+  EDITABLE = "editable",
+  HIDDEN = "hidden",
+  LOCKED = "locked",
+}
+
 export interface FormWithPrefill {
   formSection: ViewSectionRec;
   formTitle: string;
@@ -28,7 +37,7 @@ export interface PrefillFieldInfo {
 export interface GeneratedFormLink {
   formTitle: string;
   url: string;
-  prefillFields: { colId: string; value: string | null }[];
+  prefillFields: { colId: string; value: string | null; mode: FieldPrefillMode }[];
 }
 
 export class FormLinkGenerator {
@@ -232,7 +241,7 @@ export class FormLinkGenerator {
   public generateFormLink(
     form: FormWithPrefill,
     recordValues: Map<string, { value: CellValue; displayValue: string | null }>,
-    selectedFields: { colId: string; hideField: boolean }[]
+    selectedFields: { colId: string; mode: FieldPrefillMode }[]
   ): GeneratedFormLink {
     const url = urlState().makeUrl({
       doc: undefined,
@@ -243,9 +252,9 @@ export class FormLinkGenerator {
     });
 
     const urlObj = new URL(url, window.location.origin);
-    const prefillFields: { colId: string; value: string | null }[] = [];
+    const prefillFields: { colId: string; value: string | null; mode: FieldPrefillMode }[] = [];
 
-    for (const { colId, hideField } of selectedFields) {
+    for (const { colId, mode } of selectedFields) {
       const fieldInfo = form.prefillFields.find(f => f.colId === colId);
       if (!fieldInfo) {
         continue;
@@ -265,7 +274,12 @@ export class FormLinkGenerator {
         values.forEach(v => {
           urlObj.searchParams.append(colId, v);
         });
-        prefillFields.push({ colId, value: recordValue.displayValue });
+        if (mode === FieldPrefillMode.HIDDEN) {
+          urlObj.searchParams.set(`${colId}${URL_PARAM_HIDE_SUFFIX}`, "1");
+        } else if (mode === FieldPrefillMode.LOCKED) {
+          urlObj.searchParams.set(`${colId}${URL_PARAM_LOCK_SUFFIX}`, "1");
+        }
+        prefillFields.push({ colId, value: recordValue.displayValue, mode });
         continue;
       } else {
         urlValue = recordValue.displayValue;
@@ -273,7 +287,12 @@ export class FormLinkGenerator {
 
       if (urlValue !== null) {
         urlObj.searchParams.set(colId, urlValue);
-        prefillFields.push({ colId, value: urlValue });
+        if (mode === FieldPrefillMode.HIDDEN) {
+          urlObj.searchParams.set(`${colId}${URL_PARAM_HIDE_SUFFIX}`, "1");
+        } else if (mode === FieldPrefillMode.LOCKED) {
+          urlObj.searchParams.set(`${colId}${URL_PARAM_LOCK_SUFFIX}`, "1");
+        }
+        prefillFields.push({ colId, value: urlValue, mode });
       }
     }
 
